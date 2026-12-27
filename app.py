@@ -24,6 +24,8 @@ MAX_VIDEO_BYTES=int(os.getenv("MAX_VIDEO_MB","10240"))*1024*1024
 UPLOAD_CHUNK=8*1024*1024 # Drive requires a multiple of 256 KB
 STREAM_CHUNK=4*1024*1024 # most one playback request returns, so access is rechecked throughout a video
 MAX_POINTS=2000
+APP_NAME=os.getenv("APP_NAME","").strip() or "AMMAN AUDIO LIBRARY" # shown to people; the Drive folder keeps its own name
+CONTACT=os.getenv("CONTACT_EMAIL","").strip() # shown on the public pages
 IDLE_SECONDS=120 # viewers are signed out after this long without playing or touching anything
 SIGNINS=20 # sign-ins a new viewer gets unless the owner sets another number
 items_lock=threading.Lock()
@@ -183,9 +185,20 @@ def owner(f):
 @app.after_request
 def secure(r):
  r.headers["X-Content-Type-Options"]="nosniff";r.headers["X-Frame-Options"]="DENY";r.headers["Cache-Control"]="no-store";return r
+@app.context_processor
+def names():return {"app_name":APP_NAME,"contact":CONTACT}
 @app.route("/")
-@approved
 def home():
+ # Google requires a home page that describes the app without signing in.
+ return library() if session.get("email") else about()
+@app.route("/about")
+def about():return render_template("about.html")
+@app.route("/privacy")
+def privacy():return render_template("privacy.html")
+@app.route("/terms")
+def terms():return render_template("terms.html")
+@approved
+def library():
  q=request.args.get("q","").lower()
  with conn() as c:
   if session["email"]==OWNER: allowed={x["id"] for x in items()}
@@ -610,6 +623,11 @@ def user_action():
  if a=="signins":
   with conn() as c:c.execute("UPDATE users SET max_signins=? WHERE email=?",(request.form.get("max_signins",type=int),e))
   flash(f"Sign-in limit saved for {e}.");return redirect("/admin")
+ if a=="delete":
+  if e==OWNER:abort(400)
+  with conn() as c:
+   for table in ("users","shares","listens","signins","progress","point_views"):c.execute(f"DELETE FROM {table} WHERE email=?",(e,))
+  flash(f"Everything recorded about {e} was deleted. Backups drop it as newer ones replace them.");return redirect("/admin")
  period=(None,None)
  if a=="approve":
   period,problem=read_period(request.form)

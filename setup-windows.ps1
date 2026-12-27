@@ -83,7 +83,9 @@ if (-not [int]::TryParse($settings['HTTPS_PORT'], [ref]$port) -or $port -lt 1 -o
 $settings['HTTPS_PORT'] = "$port"
 $site = $settings['DOMAIN']
 if ($port -ne 443) { $site = "${site}:$port" }
+Read-Setting $settings 'APP_NAME' 'Name of the app, the same as on the Google branding page' 'AMMAN AUDIO LIBRARY'
 Read-Setting $settings 'OWNER_EMAIL' 'Google address of the admin' ''
+Read-Setting $settings 'CONTACT_EMAIL' 'Contact email, which anyone can read on the privacy page' $settings['OWNER_EMAIL']
 Read-Setting $settings 'GOOGLE_CLIENT_ID' 'Google client ID' ''
 Read-Setting $settings 'GOOGLE_CLIENT_SECRET' 'Google client secret' ''
 Read-Setting $settings 'DATA_DIR' 'Folder for videos and progress (choose a disk with plenty of space)' (Join-Path $root 'data')

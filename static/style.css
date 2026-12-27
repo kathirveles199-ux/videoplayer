@@ -22,3 +22,4 @@
 .idle-warning{position:fixed;left:16px;right:16px;bottom:12px;z-index:20;box-shadow:0 4px 18px #0004}.signin-form{display:flex;align-items:center;gap:6px}.signin-form input{width:96px;margin:0}
 .period-form{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:350px}.period-form input{width:150px;margin:0}
 .topics .number{grid-row:span 2}.topics .title{grid-column:2}.topics .count{grid-column:2;grid-row:2;color:#667085;font-size:12px}.topics .at{grid-column:3;grid-row:1/span 2}.topics .tick{grid-column:4;grid-row:1/span 2}.topics li button{row-gap:2px}.topics .used .title,.topics .used .at{color:#8a94a3}
+.reading{max-width:760px;line-height:1.6}.reading li{margin:6px 0}footer{margin-top:32px;font-size:13px}

@@ -1,0 +1,24 @@
+{% extends "public.html" %}
+{% block title %}Terms of use · {{app_name}}{% endblock %}
+{% block content %}
+<h1>Terms of use</h1>
+<p class="muted">Last updated 27 December 2026</p>
+<p>These terms apply when you use {{app_name}}, a private library for sharing videos and audio recordings with invited people. The person who runs it is called the owner here. By signing in, you agree to them.</p>
+<h2>Your access</h2>
+<ul>
+<li>Access is personal. Use your own Google account, and do not let others watch through it.</li>
+<li>The owner decides what you can watch, for how long, and how many times. The owner can change or end your access.</li>
+<li>You are signed out after 2 minutes without activity, and each sign-in may count towards a limit.</li>
+</ul>
+<h2>The recordings</h2>
+<ul>
+<li>Recordings are for your own viewing. The rights to them stay with the owner or whoever holds them.</li>
+<li>Do not record, copy, download or share them, unless the owner has allowed it.</li>
+<li>Videos show your email address, and the owner can see your viewing progress. The <a href="/privacy">privacy policy</a> explains what is recorded.</li>
+<li>Do not try to get around the limits, or disturb how the app works.</li>
+</ul>
+<h2>Availability</h2>
+<p>The app runs on the owner's own server, which may be switched off at times. It is provided as it is, without a promise that it will always be available or free of errors.</p>
+<h2>Changes and questions</h2>
+<p>Changes to these terms appear on this page, with a new date at the top. {% if contact %}Send questions to <a href="mailto:{{contact}}">{{contact}}</a>.{% else %}For questions, reply to the person who sent you the link.{% endif %}</p>
+{% endblock %}

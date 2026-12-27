@@ -41,7 +41,7 @@ If the DNS is on Cloudflare, set this record to "DNS only". [Cloudflare's terms]
 In [Google Cloud](https://console.cloud.google.com/), in a project of the admin's:
 
 1. Enable the **Google Drive API**.
-2. Set up the consent screen for **External** users and press **Publish app**. If it stays in "Testing", Google [ends the Drive connection after 7 days](https://support.google.com/cloud/answer/15549945) and only listed test users can sign in.
+2. Set up the consent screen for **External** users. Leave it in "Testing" for now, and under **Audience** add the admin and one viewer as test users.
 3. Create an **OAuth client** of the type "Web application", with `https://<your address>/auth/callback` as an authorised redirect URI. With another port, include it: `https://<your address>:8443/auth/callback`. Keep the client ID and secret for the next step.
 
 ### 3. Install the app
@@ -53,7 +53,7 @@ In [Google Cloud](https://console.cloud.google.com/), in a project of the admin'
    powershell -ExecutionPolicy Bypass -File C:\VideoPlayer\setup-windows.ps1
    ```
 
-3. Answer its questions: web address, HTTPS port, the admin's Google address, the Google client ID and secret, and the folder for videos and progress.
+3. Answer its questions: web address, HTTPS port, the app's name, the admin's Google address, a contact email that is shown publicly, the Google client ID and secret, and the folder for videos and progress.
 
 The script downloads Python and [Caddy](https://caddyserver.com/) into the app's folder and checks them, opens port 80 and the HTTPS port in Windows Firewall, turns off sleep and Fast Startup, and registers two tasks that start with Windows. Caddy gets and renews the HTTPS certificate by itself.
 
@@ -62,6 +62,25 @@ The script downloads Python and [Caddy](https://caddyserver.com/) into the app's
 Open the web address, sign in as the admin, open **Owner dashboard** and press **Connect Google Drive**. Google warns that the app is not verified, because it is your own private app. Choose **Advanced** and continue. Viewers do not see that warning.
 
 Then upload a short video, share it with a second Google account, and watch it from a phone on mobile data. That tests everything from outside the office.
+
+### 5. Publish the Google app
+
+In "Testing", Google [ends the Drive connection after 7 days](https://support.google.com/cloud/answer/15549945) and accepts only test users for anything beyond basic sign-in. Videos already copied to the server still play without Drive, but uploads and Drive backups stop until the admin connects it again.
+
+**Publish app** stays disabled until the [Branding page](https://support.google.com/cloud/answer/15549049) is complete. The app has the pages Google asks for, open to anyone. Read them first and check that they are true for you. Then, while the server is on, fill in:
+
+| Branding field | Value |
+| --- | --- |
+| App name | The name you gave the setup script |
+| User support email, developer contact | The admin's or your own address |
+| Authorised domain | Your main domain, such as `example.com`, without a port |
+| Application home page | `https://<your address>/` |
+| Privacy policy link | `https://<your address>/privacy` |
+| Terms of service link | `https://<your address>/terms` |
+
+Include the port in the links if you use one, such as `https://<your address>:8443/privacy`. Leave the logo empty, because a logo needs Google's review. Save, then press **Publish app** under **Audience**, and connect Drive once more, because the old connection still ends after 7 days.
+
+Google's review ("verification") is [not needed below 100 users](https://support.google.com/cloud/answer/13464323). Without it, the admin sees the warning in step 4.
 
 ## Switching the server off and on
 
@@ -103,6 +122,8 @@ Each person watching uses upload speed equal to the video's bitrate. A 6-hour vi
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Yes | Google OAuth credentials |
 | `DOMAIN`, `DATA_DIR` | Yes | Web address, and the folder for videos and progress |
 | `HTTPS_PORT` | No | 443 by default; another port, such as 8443, if the router sends 443 to another device |
+| `APP_NAME` | No | Name shown to people. The Drive folder is always called AMMAN AUDIO LIBRARY |
+| `CONTACT_EMAIL` | No | Contact address on the public privacy and terms pages |
 | `MAX_VIDEO_MB` | No | Largest upload, 10240 by default |
 
 On Linux the app also runs with `gunicorn app:app`; set `DATABASE_PATH`, `HEADINGS_PATH`, `VIDEO_DIR` and `DAILY_BACKUP=1` yourself.

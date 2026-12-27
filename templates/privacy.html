@@ -1,0 +1,43 @@
+{% extends "public.html" %}
+{% block title %}Privacy policy · {{app_name}}{% endblock %}
+{% block content %}
+<h1>Privacy policy</h1>
+<p class="muted">Last updated 27 December 2026</p>
+<p>This policy covers {{app_name}}, a private library for sharing videos and audio recordings with invited people. The person who runs it is called the owner here. {% if contact %}Contact the owner at <a href="mailto:{{contact}}">{{contact}}</a>.{% else %}To contact the owner, reply to the person who sent you the link.{% endif %}</p>
+<h2>What the app collects from everyone who signs in</h2>
+<ul>
+<li><b>From Google:</b> your name and email address. The app does not receive your Google password. Google may also send your profile picture's address, which the app does not keep.</li>
+<li><b>Your access:</b> the recordings shared with you, the period you are approved for, your limits, and the times you signed in.</li>
+<li><b>Your viewing:</b> which recordings and points you watched, when, how many times, and where you stopped.</li>
+<li><b>A cookie</b> that keeps you signed in. The app has no advertising or tracking cookies.</li>
+<li><b>Error records</b> on the server, which may include your internet address and the page you asked for.</li>
+</ul>
+<h2>Google Drive, for the owner only</h2>
+<p>Viewers are never asked for access to their Drive. The owner connects their own Drive and gives the app two permissions: to see and download files in their Drive, and to create and manage files made with the app. The app uses them only to:</p>
+<ul>
+<li>find or create its own folder, and list the audio and video files in it;</li>
+<li>copy the videos the owner chose to the app's server, and play recordings to the people the owner shared them with;</li>
+<li>save recordings the owner uploads;</li>
+<li>save backups, and delete its own old backups.</li>
+</ul>
+<p>Google's permission covers the whole Drive, but the app only looks for that folder and works with the files inside it. The key that Google issues for this connection is stored on the app's server and is left out of the backups.</p>
+<h2>How the information is used</h2>
+<p>It is used only to sign you in, check your access and limits, show your email address as a watermark on videos, remember where you stopped, and show the owner your progress. It is not sold, used for advertising, or used to train artificial intelligence models.</p>
+<p>{{app_name}}'s use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<h2>Who can see it</h2>
+<ul>
+<li>The owner sees your name, email address, access and viewing progress, and can download them as reports. Other viewers do not see them.</li>
+<li>Google stores the backups in the owner's Drive, as well as handling sign-in.</li>
+<li>The app does not pass your information to anyone else, unless the law requires it.</li>
+</ul>
+<h2>Where it is kept and for how long</h2>
+<p>The information is kept on the owner's server and is sent to and from your device over an encrypted connection. Files on the server can be opened only by its administrators and by the app. The information stays there until the owner deletes it. Backups are kept on the server and in the owner's Drive, one for each day, and only the latest 14 are kept.</p>
+<h2>Your choices</h2>
+<ul>
+<li>Ask the owner to show, correct or delete your information. Deleting removes your name, email address, access and viewing records from the app. They disappear from the backups as newer ones replace them.</li>
+<li>Remove the app's connection to your Google account at any time, at <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>.</li>
+<li>The owner can disconnect Drive in the app, which deletes the stored key. Recordings already copied to the server stay there.</li>
+</ul>
+<h2>Changes</h2>
+<p>Changes to this policy appear on this page, with a new date at the top.</p>
+{% endblock %}

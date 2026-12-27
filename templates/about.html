@@ -1,0 +1,21 @@
+{% extends "public.html" %}
+{% block title %}{{app_name}}{% endblock %}
+{% block content %}
+<h1>{{app_name}}</h1>
+<p>{{app_name}} is a private library for sharing videos and audio recordings with invited people. The owner of the library chooses who may watch each recording, for how long, and how many times.</p>
+<a class="btn" href="/login">Sign in with Google</a>
+<h2>For viewers</h2>
+<ul>
+<li>Open the link you were sent and sign in with your Google account. The owner approves each person.</li>
+<li>Long videos are divided into numbered points. Each point is ticked as you watch it, and you can carry on later from where you stopped.</li>
+<li>The app shows how many times you have watched each part, and how many times you still can.</li>
+</ul>
+<h2>For the owner</h2>
+<ul>
+<li>Upload recordings, or choose them from a folder in your own Google Drive.</li>
+<li>Share them with chosen people for a set period, with limits on viewings and sign-ins.</li>
+<li>See each viewer's progress.</li>
+</ul>
+<h2>How Google accounts are used</h2>
+<p>Signing in tells the app your name and email address, so that it can check what has been shared with you. Only the owner connects Google Drive, where the recordings and backups are kept. The app never asks viewers for access to their Drive. The <a href="/privacy">privacy policy</a> explains this in full.</p>
+{% endblock %}

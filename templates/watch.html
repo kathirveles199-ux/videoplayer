@@ -1,5 +1,5 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"><title>{{video.title if video else 'Video unavailable'}} · AMMAN AUDIO LIBRARY</title></head><body>
-<header><b>AMMAN AUDIO LIBRARY</b><nav><a href="/">My library</a><form method="post" action="/logout"><button>Sign out</button></form></nav></header><main class="watch">
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"><title>{{video.title if video else 'Video unavailable'}} · {{app_name}}</title></head><body>
+<header><b>{{app_name}}</b><nav><a href="/">My library</a><form method="post" action="/logout"><button>Sign out</button></form></nav></header><main class="watch">
 {% if video %}
 <h1>{{video.title}}</h1>
 <section class="completion" aria-label="Your progress">
