@@ -32,9 +32,20 @@ Use a subdomain such as `videos.example.com`, so that the website and email on t
 2. Where the domain is managed, add an **A record** for the subdomain with that address. If the address changes from time to time, use the router's dynamic DNS name in a **CNAME record** instead.
 3. Give the server a fixed address inside the office network, and in the router forward **TCP 80, TCP 443 and UDP 443** to it.
 
-If the router already forwards 443 to another device, such as a camera recorder, leave that rule alone and use another port for the app. Forward **TCP 80, TCP 8443 and UDP 8443** to the server, each to the same port number, and answer `8443` when the script asks for the HTTPS port. The app's address is then `https://<your address>:8443`. Always share it with `:8443`, because without it a browser may open the other device. Port 80 must still be free, as the certificate is checked through it. Some office and public networks block 8443; viewers there can use mobile data.
+If the router already forwards 443 to another device, such as a camera recorder, leave that rule alone and use another port for the app. Forward **TCP 80, TCP 8443 and UDP 8443** to the server, each to the same port number, and answer `8443` when the script asks for the HTTPS port. The app's address is then `https://<your address>:8443`. Always share it with `:8443`, because without it a browser may open the other device. Port 80 must still be free, as the certificate is checked through it, unless you use a Cloudflare token as described below. Some office and public networks block 8443; viewers there can use mobile data.
 
 If the DNS is on Cloudflare, set this record to "DNS only". [Cloudflare's terms](https://www.cloudflare.com/service-specific-terms-application-services/) do not allow serving video through its proxy or a public Cloudflare Tunnel without a paid video product.
+
+#### If port 80 is blocked
+
+Some internet providers block port 80. If the domain's DNS is on Cloudflare, the app can prove that the domain is yours through a DNS record instead, and then only the HTTPS port has to be forwarded. [Create an API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) in Cloudflare with only these rights:
+
+| Permission | For |
+| --- | --- |
+| Zone, Zone, Read | Your domain only |
+| Zone, DNS, Edit | Your domain only |
+
+Type it only into the setup script, which keeps it hidden. Anyone who has it can change the domain's DNS, so never send it to anyone or show it in a photo. To stop using it, type `none` when the script asks for it, and delete it in Cloudflare.
 
 ### 2. Set up Google
 
@@ -53,9 +64,9 @@ In [Google Cloud](https://console.cloud.google.com/), in a project of the admin'
    powershell -ExecutionPolicy Bypass -File C:\VideoPlayer\setup-windows.ps1
    ```
 
-3. Answer its questions: web address, HTTPS port, the app's name, the admin's Google address, a contact email that is shown publicly, the Google client ID and secret, and the folder for videos and progress.
+3. Answer its questions: web address, HTTPS port, the Cloudflare token if you use one, the app's name, the admin's Google address, a contact email that is shown publicly, the Google client ID and secret, and the folder for videos and progress.
 
-The script downloads Python and [Caddy](https://caddyserver.com/) into the app's folder and checks them, opens port 80 and the HTTPS port in Windows Firewall, turns off sleep and Fast Startup, and registers two tasks that start with Windows. Caddy gets and renews the HTTPS certificate by itself.
+The script downloads Python and [Caddy](https://caddyserver.com/) into the app's folder and checks them, opens port 80 and the HTTPS port in Windows Firewall, turns off sleep and Fast Startup, and registers two tasks that start with Windows. Caddy gets and renews the HTTPS certificate by itself. With a Cloudflare token, [lego](https://go-acme.github.io/lego/) does that instead, from a third task. The script ends by checking the certificate and pointing out firewalls that may block the app.
 
 ### 4. Connect Drive
 
@@ -105,7 +116,8 @@ Replace the files in `C:\VideoPlayer` with the new version and run `setup-window
 
 - `app.log` and `web.log` in the data folder say what went wrong.
 - If the address works in the office but not outside, check the port forwarding and the address in step 1. If it works outside but not in the office, the router does not loop back to itself; test with mobile data.
-- If the certificate cannot be issued, port 80 is not reaching the server. Some internet providers block it; ask them to open it.
+- If the certificate cannot be issued, port 80 is not reaching the server. See "If port 80 is blocked" in step 1. With a Cloudflare token, `certificate.log` in the data folder has the reason.
+- If the script says the certificate is valid but the address does not open from outside, something in between blocks the HTTPS port: another firewall or antivirus on the server, the router, or the internet provider.
 
 ## Internet speed
 
@@ -124,6 +136,7 @@ Each person watching uses upload speed equal to the video's bitrate. A 6-hour vi
 | `HTTPS_PORT` | No | 443 by default; another port, such as 8443, if the router sends 443 to another device |
 | `APP_NAME` | No | Name shown to people. The Drive folder is always called AMMAN AUDIO LIBRARY |
 | `CONTACT_EMAIL` | No | Contact address on the public privacy and terms pages |
+| `CLOUDFLARE_API_TOKEN` | No | Gets the certificate through Cloudflare DNS instead of port 80 |
 | `MAX_VIDEO_MB` | No | Largest upload, 10240 by default |
 
 On Linux the app also runs with `gunicorn app:app`; set `DATABASE_PATH`, `HEADINGS_PATH`, `VIDEO_DIR` and `DAILY_BACKUP=1` yourself.
