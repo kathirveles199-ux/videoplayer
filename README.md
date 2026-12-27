@@ -14,7 +14,7 @@ A private video player that works like a training course. One admin uploads a vi
 **Viewer**
 
 - Signs in with Google and opens the link the admin sent.
-- Sees the points beside the video. A point is ticked once about 90% or more of it has been played. Skipping past it does not count.
+- Sees the points beside the video and on its timeline, where watched points turn green. Long videos also show the points around the current moment above the timeline. A point is ticked once about 90% or more of it has been played. Skipping past it does not count.
 - Completes one viewing when every point is ticked. The video closes after the permitted number of viewings.
 - Can watch each point 3 times in total. Stopping partway and carrying on later is still one time, but replaying parts over and over uses it up as well. The player skips a used-up point, and the viewing can still be completed.
 - Sees their own email address as a moving watermark.

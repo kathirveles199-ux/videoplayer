@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"><title>{{video.title if video else 'Video unavailable'}} · AMMAN AUDIO LIBRARY</title></head><body>
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"><title>{{video.title if video else 'Video unavailable'}} · AMMAN AUDIO LIBRARY</title></head><body>
 <header><b>AMMAN AUDIO LIBRARY</b><nav><a href="/">My library</a><form method="post" action="/logout"><button>Sign out</button></form></nav></header><main class="watch">
 {% if video %}
 <h1>{{video.title}}</h1>
@@ -13,8 +13,13 @@
 <div id="watermark" aria-hidden="true">{{email}}</div>
 <button type="button" id="playButton" aria-label="Play video">▶</button>
 <div id="controls" hidden>
+<div id="nearby" aria-label="Points around this moment"></div>
 <button type="button" id="toggle">Pause</button>
+<div id="timeline">
+<canvas id="segments" aria-hidden="true"></canvas>
 <input type="range" id="seek" min="0" max="0" step="0.1" value="0" aria-label="Position in video">
+<div id="hint" aria-hidden="true" hidden></div>
+</div>
 <span id="time">0:00 / 0:00</span>
 <button type="button" id="mute">Mute</button>
 <button type="button" id="full">Full screen</button>

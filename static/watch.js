@@ -7,6 +7,9 @@ const controls = document.getElementById('controls');
 const toggle = document.getElementById('toggle');
 const seek = document.getElementById('seek');
 const time = document.getElementById('time');
+const segments = document.getElementById('segments');
+const nearby = document.getElementById('nearby');
+const hint = document.getElementById('hint');
 const mute = document.getElementById('mute');
 const full = document.getElementById('full');
 const heading = Number(video.dataset.heading);
@@ -170,6 +173,7 @@ function drawCompletion() {
   const bar = document.getElementById('viewingBar');
   bar.max = points.length || 1;
   bar.value = ticked.size;
+  drawTimeline();
   points.forEach((point, i) => {
     const done = ticked.has(point.id);
     const used = state.closed.includes(point.id);
@@ -183,6 +187,7 @@ function drawCompletion() {
 
 function drawCurrent() {
   [...topics.children].forEach((row, i) => row.classList.toggle('current', i === currentPoint));
+  drawTimeline();
   const row = topics.children[currentPoint];
   // Move only the list, never the page.
   if (row) topics.scrollTop = row.offsetTop - topics.offsetTop - topics.clientHeight / 3;
@@ -199,22 +204,24 @@ topics.append(...points.map((point) => {
     if (name === 'tick') part.setAttribute('role', 'img');
     jump.append(part);
   }
-  jump.addEventListener('click', () => {
-    if (locked) return;
-    if (state.closed.includes(point.id)) {
-      show(`You have already watched point ${point.number} as many times as allowed.`);
-      return;
-    }
-    state.position = point.start;
-    if (sessionId === null) playButton.click();
-    else {
-      video.currentTime = point.start;
-      video.play().catch(() => {});
-    }
-  });
+  jump.addEventListener('click', () => jumpTo(point));
   row.append(jump);
   return row;
 }));
+
+function jumpTo(point) {
+  if (locked) return;
+  if (state.closed.includes(point.id)) {
+    show(`You have already watched point ${point.number} as many times as allowed.`);
+    return;
+  }
+  state.position = point.start;
+  if (sessionId === null) playButton.click();
+  else {
+    video.currentTime = point.start;
+    video.play().catch(() => {});
+  }
+}
 
 function applyProgress(reply) {
   state.completions = reply.completions;
@@ -237,6 +244,87 @@ function finish() {
   controls.hidden = true;
   show(`You have completed this video ${state.completions} ${state.completions === 1 ? 'time' : 'times'}, which is all you were given.`);
 }
+
+// The timeline is divided into points: green once watched this time, blue for the one playing.
+const EDGE = 8; // half the width of the slider's handle, which never passes the ends of the bar
+const pointAt = (seconds) => points.find((point) => seconds >= point.start && seconds < point.end);
+const videoLength = () => video.duration || (points.length ? points[points.length - 1].end : 1);
+
+function drawTimeline() {
+  const width = segments.clientWidth;
+  if (!width) return; // the controls are not showing yet
+  const ratio = window.devicePixelRatio || 1;
+  segments.width = width * ratio;
+  segments.height = segments.clientHeight * ratio;
+  const canvas = segments.getContext('2d');
+  const scale = segments.width / videoLength();
+  const typical = (points.length ? segments.width / points.length : 0) / ratio;
+  const gap = typical >= 5 ? 2 * ratio : 0;
+
+  function paint(start, end, colour, smallest) {
+    canvas.fillStyle = colour;
+    canvas.fillRect(start * scale, 0, Math.max((end - start) * scale - gap, smallest * ratio), segments.height);
+  }
+  canvas.fillStyle = '#ffffff40';
+  canvas.fillRect(0, 0, segments.width, segments.height);
+  // With hundreds of points each is about a pixel wide, so neighbours in the same state are joined
+  // into one stretch. Painting the shortest stretches last, at least 2 pixels wide, keeps a single
+  // missed point visible among many watched ones.
+  const stretches = [];
+  for (const point of points) {
+    const done = ticked.has(point.id);
+    const last = stretches[stretches.length - 1];
+    if (!gap && last && last.done === done && point.start - last.end < 1) last.end = point.end;
+    else stretches.push({start: point.start, end: point.end, done});
+  }
+  stretches.sort((a, b) => (b.end - b.start) - (a.end - a.start));
+  for (const {start, end, done} of stretches) paint(start, end, done ? '#2fbf71' : '#e4e9ef', 2);
+  const playing = points[currentPoint];
+  if (playing) paint(playing.start, playing.end, '#4da3ff', 4);
+  drawNearby(typical);
+}
+
+// When the segments are too narrow to read, show the points around this moment at full size.
+function drawNearby(typical) {
+  nearby.hidden = typical >= 26 || points.length < 2;
+  if (nearby.hidden) return;
+  const count = Math.min(points.length, Math.max(3, Math.floor(nearby.clientWidth / 62)), 11);
+  let centre = currentPoint;
+  if (centre < 0) centre = Math.max(0, points.findIndex((point) => point.end > video.currentTime));
+  const first = Math.min(Math.max(centre - Math.floor(count / 2), 0), points.length - count);
+  nearby.replaceChildren(...points.slice(first, first + count).map((point, i) => {
+    const button = document.createElement('button');
+    const done = ticked.has(point.id);
+    button.type = 'button';
+    button.textContent = done ? `${point.number} ✓` : point.number;
+    button.title = point.title;
+    button.className = `${done ? 'done' : ''} ${first + i === currentPoint ? 'current' : ''}`;
+    button.setAttribute('aria-label', `Point ${point.number}, ${point.title}${done ? ', watched' : ''}`);
+    button.addEventListener('click', () => jumpTo(point));
+    return button;
+  }));
+}
+
+function showHint(seconds) {
+  const point = pointAt(seconds);
+  hint.textContent = point
+    ? `${ticked.has(point.id) ? '✓ ' : ''}${point.number} · ${point.title} · ${clock(seconds)}`
+    : clock(seconds);
+  hint.hidden = false;
+  const bar = segments.clientWidth;
+  const x = EDGE + (seconds / videoLength()) * bar;
+  const half = hint.offsetWidth / 2;
+  hint.style.left = `${Math.min(Math.max(x, half), Math.max(half, bar + 2 * EDGE - half))}px`;
+}
+seek.addEventListener('pointermove', (event) => {
+  const box = segments.getBoundingClientRect();
+  const share = Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1);
+  showHint(share * videoLength());
+});
+seek.addEventListener('pointerleave', () => { hint.hidden = true; });
+seek.addEventListener('blur', () => { hint.hidden = true; });
+const timelineSize = new ResizeObserver(drawTimeline);
+timelineSize.observe(segments);
 drawCompletion();
 
 video.addEventListener('error', async () => {
@@ -279,18 +367,19 @@ function clock(seconds) {
 
 function drawTime(position) {
   time.textContent = `${clock(position)} / ${clock(video.duration)}`;
-  seek.setAttribute('aria-valuetext', time.textContent);
+  const point = pointAt(position);
+  seek.setAttribute('aria-valuetext', point ? `${time.textContent}, point ${point.number}, ${point.title}` : time.textContent);
 }
 
 let seeking = false;
-video.addEventListener('loadedmetadata', () => { seek.max = video.duration; drawTime(0); });
+video.addEventListener('loadedmetadata', () => { seek.max = video.duration; drawTime(0); drawTimeline(); });
 video.addEventListener('timeupdate', () => {
   if (seeking) return;
   seek.value = video.currentTime;
   drawTime(video.currentTime);
 });
-seek.addEventListener('input', () => { seeking = true; drawTime(Number(seek.value)); });
-seek.addEventListener('change', () => { seeking = false; video.currentTime = Number(seek.value); });
+seek.addEventListener('input', () => { seeking = true; drawTime(Number(seek.value)); showHint(Number(seek.value)); });
+seek.addEventListener('change', () => { seeking = false; hint.hidden = true; video.currentTime = Number(seek.value); });
 
 function togglePlay() {
   if (video.paused) video.play().catch(() => {});
