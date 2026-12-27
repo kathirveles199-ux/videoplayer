@@ -6,3 +6,5 @@ venv/
 data/
 audio_files/*
 !audio_files/.gitkeep
+settings.env
+runtime/

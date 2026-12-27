@@ -1,6 +1,6 @@
 # Video player
 
-A private video player that works like a training course. One admin uploads a video, divides it into numbered points, and shares it with chosen people under limits. Built with Flask and SQLite. Media is stored in the admin's Google Drive.
+A private video player that works like a training course. One admin uploads a video, divides it into numbered points, and shares it with chosen people under limits. It runs on your own Windows server. Google Drive keeps the original videos and the backups, and the server plays from a copy on its own disk. Built with Flask and SQLite.
 
 ## What it does
 
@@ -8,7 +8,7 @@ A private video player that works like a training course. One admin uploads a vi
 
 - Uploads a video of up to 10 GB. It goes to Google Drive in pieces and resumes after a dropped connection.
 - Divides the video into points with start and end times, by pasting a list, typing times, or pressing **Next point starts here** while it plays. Points without a time stay hidden from viewers.
-- Shares by Gmail address, with an expiry date, a number of full viewings (3 by default), a sign-in limit (20 by default) and download on or off.
+- Shares by Gmail address. One approval covers a period from a first day to a last day, with a number of full viewings (3 by default), a number of times each point can be watched (3 by default), a sign-in limit (20 by default) and download on or off. After the last day the person needs a new approval. Viewings and sign-ins already used still count then, so raise those limits if needed.
 - Sees where and when each person stopped, how many times they watched each point, and every visit. This can be downloaded as CSV.
 
 **Viewer**
@@ -16,32 +16,94 @@ A private video player that works like a training course. One admin uploads a vi
 - Signs in with Google and opens the link the admin sent.
 - Sees the points beside the video. A point is ticked once about 90% or more of it has been played. Skipping past it does not count.
 - Completes one viewing when every point is ticked. The video closes after the permitted number of viewings.
+- Can watch each point 3 times in total. Stopping partway and carrying on later is still one time, but replaying parts over and over uses it up as well. The player skips a used-up point, and the viewing can still be completed.
 - Sees their own email address as a moving watermark.
 - Has the video paused on leaving the screen, and is signed out after 2 minutes without activity. Playing video counts as activity, and playback carries on from the same place after signing in again.
 
+## Setting up on Windows
+
+You need Windows 10, 11 or Server 2019 or later (64-bit), administrator rights, and free disk space of at least twice the size of your videos.
+
+### 1. Point the web address at the server
+
+Use a subdomain such as `videos.example.com`, so that the website and email on the main domain are not affected.
+
+1. In the router, find its internet (WAN) address and compare it with the one shown by searching "what is my IP" on the web. If they differ, your internet provider is sharing one address between customers, and nobody can reach the server from outside. Ask the provider for a public, static IP address.
+2. Where the domain is managed, add an **A record** for the subdomain with that address. If the address changes from time to time, use the router's dynamic DNS name in a **CNAME record** instead.
+3. Give the server a fixed address inside the office network, and in the router forward **TCP 80, TCP 443 and UDP 443** to it.
+
+If the DNS is on Cloudflare, set this record to "DNS only". [Cloudflare's terms](https://www.cloudflare.com/service-specific-terms-application-services/) do not allow serving video through its proxy or a public Cloudflare Tunnel without a paid video product.
+
+### 2. Set up Google
+
+In [Google Cloud](https://console.cloud.google.com/), in a project of the admin's:
+
+1. Enable the **Google Drive API**.
+2. Set up the consent screen for **External** users and press **Publish app**. If it stays in "Testing", Google [ends the Drive connection after 7 days](https://support.google.com/cloud/answer/15549945) and only listed test users can sign in.
+3. Create an **OAuth client** of the type "Web application", with `https://<your address>/auth/callback` as an authorised redirect URI. Keep the client ID and secret for the next step.
+
+### 3. Install the app
+
+1. Download this repository as a ZIP and extract it to `C:\VideoPlayer`, so that `C:\VideoPlayer\setup-windows.ps1` exists. Do not use a folder under `C:\Users`.
+2. Open PowerShell with **Run as administrator** and run:
+
+   ```
+   powershell -ExecutionPolicy Bypass -File C:\VideoPlayer\setup-windows.ps1
+   ```
+
+3. Answer its questions: web address, the admin's Google address, the Google client ID and secret, and the folder for videos and progress.
+
+The script downloads Python and [Caddy](https://caddyserver.com/) into the app's folder and checks them, opens ports 80 and 443 in Windows Firewall, turns off sleep and Fast Startup, and registers two tasks that start with Windows. Caddy gets and renews the HTTPS certificate by itself.
+
+### 4. Connect Drive
+
+Open the web address, sign in as the admin, open **Owner dashboard** and press **Connect Google Drive**. Google warns that the app is not verified, because it is your own private app. Choose **Advanced** and continue. Viewers do not see that warning.
+
+Then upload a short video, share it with a second Google account, and watch it from a phone on mobile data. That tests everything from outside the office.
+
+## Switching the server off and on
+
+Shut Windows down as usual. After it is switched on, the app starts by itself, without anyone signing in to Windows.
+
+- **Viewers** cannot watch while the server is off. They sign in again and carry on from where they stopped, losing at most about 10 seconds. That uses one of their sign-ins.
+- **Uploads** that were cut off carry on when the admin chooses the same heading and file again within a week.
+- **Copies from Drive** to the server's disk carry on by themselves.
+- **Backups** of approvals, limits, points and progress are made at start-up and then every half hour if anything changed. One backup per day is kept for 14 days, in the `backups` folder of the data folder and in Google Drive. The dashboard shows the time of the last one.
+
+### Restoring a backup
+
+1. Set the app up on the new computer as above, then stop the tasks "VideoPlayer App" and "VideoPlayer Web" in Task Scheduler.
+2. Extract the newest `video-app-backup-….zip` from Drive into the data folder, replacing the files there.
+3. Start both tasks and connect Google Drive again. Videos are copied back from Drive by themselves.
+
+## Updating
+
+Replace the files in `C:\VideoPlayer` with the new version and run `setup-windows.ps1` again. Press Enter to keep each setting.
+
+## If something does not work
+
+- `app.log` and `web.log` in the data folder say what went wrong.
+- If the address works in the office but not outside, check the port forwarding and the address in step 1. If it works outside but not in the office, the router does not loop back to itself; test with mobile data.
+- If the certificate cannot be issued, port 80 or 443 is not reaching the server.
+
+## Internet speed
+
+Each person watching uses upload speed equal to the video's bitrate. A 6-hour video of 4 GB needs about 1.5 Mbps per viewer, and one of 8 GB about 3 Mbps. With 20 Mbps of upload, 3 people can watch either at once. MP4 (H.264) plays on every device.
+
 ## Settings
+
+`setup-windows.ps1` writes these to `settings.env`, which must never be shared or committed.
 
 | Variable | Needed | Purpose |
 | --- | --- | --- |
 | `OWNER_EMAIL` | Yes | Google address of the admin |
-| `APP_SECRET_KEY` | Yes | Long random text that protects sign-ins |
+| `APP_SECRET_KEY` | Yes | Long random text that protects sign-ins; the script makes it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Yes | Google OAuth credentials |
-| `DATABASE_PATH` | On a server | Where to keep the database, on storage that survives restarts |
-| `HEADINGS_PATH` | On a server | Where to keep titles and Drive links, on the same storage |
+| `DOMAIN`, `DATA_DIR` | Yes | Web address, and the folder for videos and progress |
 | `MAX_VIDEO_MB` | No | Largest upload, 10240 by default |
 
-Never commit any of these values.
-
-## Deploying on Render
-
-1. Create a web service from this repository. Build command: `pip install -r requirements.txt`. Start command: `gunicorn app:app`.
-2. Use a paid instance and add a persistent disk mounted at `/var/data`. Free instances cannot have one, and lose approvals, limits, points and progress whenever they stop.
-3. Set the variables above, with `DATABASE_PATH=/var/data/amman.sqlite3` and `HEADINGS_PATH=/var/data/headings.json`.
-4. In Google Cloud, enable the Google Drive API and create an OAuth client for a web application. Add `https://<your domain>/auth/callback` as an authorised redirect URI, once for the Render address and once for your own domain.
-5. Sign in as the admin, open **Owner dashboard**, and connect Google Drive.
-
-Run a single instance: the database is a local file. Every minute watched passes through the server, so check the host's bandwidth price before sharing a long video widely.
+On Linux the app also runs with `gunicorn app:app`; set `DATABASE_PATH`, `HEADINGS_PATH`, `VIDEO_DIR` and `DAILY_BACKUP=1` yourself.
 
 ## Limits of the protection
 
-This is access control, not DRM. It cannot stop screen recording, and a technical viewer can remove the watermark in their browser. Someone who leaves a point unwatched has not completed a viewing, so the video stays open to them; the progress report shows how often each point was watched.
+This is access control, not DRM. It cannot stop screen recording, and a technical viewer can remove the watermark in their browser. The player enforces the limit on each point, so a technical viewer could get around that one; the number of full viewings, the approval period and the sign-in limit are enforced by the server. Someone who leaves a point unwatched has not completed a viewing, so the video stays open to them, but only for the points they have not used up.

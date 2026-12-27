@@ -2,5 +2,5 @@
 # The default worker handles one request at a time, so one person's video would block everyone else.
 worker_class = "gthread"
 workers = 1
-threads = 16
+threads = 32
 timeout = 120

@@ -98,7 +98,30 @@ playButton.addEventListener('click', async () => {
 });
 
 let currentPoint = -1;
+
+// Points watched as often as allowed are skipped. Returns true if it moved or stopped the video.
+// The point being played is left alone, so the last seconds of its final time are not cut off.
+function skipUsedPoints() {
+  const isUsed = (point) => state.closed.includes(point.id);
+  let index = points.findIndex((point) => video.currentTime >= point.start && video.currentTime < point.end);
+  if (index === -1 || index === currentPoint || !isUsed(points[index])) return false;
+  closeStretch();
+  while (index < points.length && isUsed(points[index])) index += 1;
+  if (index < points.length) {
+    video.currentTime = points[index].start;
+    show('Skipped points that you have already watched as many times as allowed.');
+  } else {
+    // Nothing is left after here, so go back to the first point that can still be watched.
+    const open = points.find((point) => !isUsed(point));
+    video.pause();
+    if (open) video.currentTime = open.start;
+    show(open ? `You have reached the end. Point ${open.number} can still be watched.` : 'You have watched every point as many times as allowed.');
+  }
+  return true;
+}
+
 video.addEventListener('timeupdate', () => {
+  if (video.seeking || skipUsedPoints()) return;
   track();
   const index = points.findIndex((point) => video.currentTime >= point.start && video.currentTime < point.end);
   if (index !== currentPoint) {
@@ -110,7 +133,10 @@ video.addEventListener('timeupdate', () => {
     report();
   }
 });
-video.addEventListener('seeking', closeStretch);
+video.addEventListener('seeking', () => {
+  closeStretch();
+  currentPoint = -1; // judge the new place afresh
+});
 video.addEventListener('pause', () => { track(); report(); });
 video.addEventListener('ended', () => { if (locked) finish(); });
 window.addEventListener('pagehide', report);
@@ -146,7 +172,10 @@ function drawCompletion() {
   bar.value = ticked.size;
   points.forEach((point, i) => {
     const done = ticked.has(point.id);
+    const used = state.closed.includes(point.id);
     topics.children[i].classList.toggle('done', done);
+    topics.children[i].classList.toggle('used', used);
+    topics.children[i].querySelector('.count').textContent = state.point_limit ? `Watched ${Math.min(state.times[point.id], state.point_limit)} of ${state.point_limit}` : '';
     topics.children[i].querySelector('.tick').textContent = done ? '✓' : '';
     topics.children[i].querySelector('.tick').setAttribute('aria-label', done ? 'Watched' : '');
   });
@@ -163,7 +192,7 @@ topics.append(...points.map((point) => {
   const row = document.createElement('li');
   const jump = document.createElement('button');
   jump.type = 'button';
-  for (const [name, text] of [['number', point.number], ['title', point.title], ['at', clock(point.start)], ['tick', '']]) {
+  for (const [name, text] of [['number', point.number], ['title', point.title], ['count', ''], ['at', clock(point.start)], ['tick', '']]) {
     const part = document.createElement('span');
     part.className = name;
     part.textContent = text;
@@ -172,6 +201,10 @@ topics.append(...points.map((point) => {
   }
   jump.addEventListener('click', () => {
     if (locked) return;
+    if (state.closed.includes(point.id)) {
+      show(`You have already watched point ${point.number} as many times as allowed.`);
+      return;
+    }
     state.position = point.start;
     if (sessionId === null) playButton.click();
     else {
@@ -186,6 +219,8 @@ topics.append(...points.map((point) => {
 function applyProgress(reply) {
   state.completions = reply.completions;
   state.limit = reply.limit;
+  state.times = reply.times;
+  state.closed = reply.closed;
   ticked.clear();
   reply.ticked.forEach((id) => ticked.add(id));
   drawCompletion();

@@ -48,16 +48,18 @@ async function uploadVideo(file, headingId, duration) {
   }));
   let offset = 0;
   let failures = 0;
+  let askFirst = Boolean(started.resume); // Drive knows how much of an earlier upload arrived
   for (;;) {
     try {
-      const reply = failures
-        ? await readReply(await fetch(`/admin/video/${started.id}/status`)) // Drive knows what really arrived
+      const reply = failures || askFirst
+        ? await readReply(await fetch(`/admin/video/${started.id}/status`))
         : await readReply(await fetch(`/admin/video/${started.id}/chunk?offset=${offset}`, {
           method: 'POST',
           headers: {'Content-Type': 'application/octet-stream'},
           body: file.slice(offset, offset + started.chunk),
         }));
       failures = 0;
+      askFirst = false;
       offset = reply.offset;
       videoProgress.value = (offset / file.size) * 100;
       videoStatus.textContent = `Uploading… ${Math.floor(videoProgress.value)}%`;
@@ -86,7 +88,7 @@ videoForm.addEventListener('submit', async (event) => {
     await uploadVideo(file, Number(document.getElementById('videoHeading').value), duration || null);
     videoStatus.textContent = `Uploaded.${warning} Reload this page to add its points and share it.`;
   } catch (error) {
-    videoStatus.textContent = `Upload failed: ${error.message}`;
+    videoStatus.textContent = `Upload stopped: ${error.message} Choose the same heading and file again to carry on from there.`;
   } finally {
     uploading = false;
     videoButton.disabled = false;

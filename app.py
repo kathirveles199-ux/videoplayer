@@ -1,4 +1,4 @@
-import os,json,sqlite3,secrets,csv,io,re,threading,shutil,time
+import os,json,sqlite3,secrets,csv,io,re,threading,shutil,time,zipfile,tempfile
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from functools import wraps
@@ -27,6 +27,11 @@ MAX_POINTS=2000
 IDLE_SECONDS=120 # viewers are signed out after this long without playing or touching anything
 SIGNINS=20 # sign-ins a new viewer gets unless the owner sets another number
 items_lock=threading.Lock()
+VIDEOS=Path(os.environ["VIDEO_DIR"]) if os.getenv("VIDEO_DIR") else None # where to keep copies to play from; without it, videos stream from Drive
+if VIDEOS: VIDEOS.mkdir(parents=True,exist_ok=True)
+BACKUPS=os.getenv("DAILY_BACKUP")=="1" # back up the database and titles on this server and in Drive
+BACKUPS_KEPT=14 # days
+SYNC_EVERY=64*1024*1024
 def now(): return datetime.now(timezone.utc).isoformat(timespec="seconds")
 def conn():
  c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
@@ -48,7 +53,11 @@ def init():
   cols={r[1] for r in c.execute("PRAGMA table_info(shares)")}
   if "download_allowed" not in cols: c.execute("ALTER TABLE shares ADD COLUMN download_allowed INTEGER NOT NULL DEFAULT 0")
   if "max_views" not in cols: c.execute("ALTER TABLE shares ADD COLUMN max_views INTEGER DEFAULT 3")
+  if "max_point_views" not in cols: c.execute("ALTER TABLE shares ADD COLUMN max_point_views INTEGER DEFAULT 3")
+  if "played" not in {r[1] for r in c.execute("PRAGMA table_info(point_views)")}: c.execute("ALTER TABLE point_views ADD COLUMN played REAL DEFAULT 0")
   if "max_signins" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}: c.execute(f"ALTER TABLE users ADD COLUMN max_signins INTEGER DEFAULT {SIGNINS}")
+  for col in ("valid_from","valid_until"):
+   if col not in {r[1] for r in c.execute("PRAGMA table_info(users)")}: c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
   if "duration" not in {r[1] for r in c.execute("PRAGMA table_info(video_uploads)")}: c.execute("ALTER TABLE video_uploads ADD COLUMN duration REAL")
   c.execute("INSERT OR IGNORE INTO users(email,name,status,created) VALUES(?,?,?,?)",(OWNER,"Owner","approved",now()))
   c.execute("UPDATE users SET status='approved' WHERE email=?",(OWNER,))
@@ -83,7 +92,13 @@ def ensure_drive_folder(token=None):
 def items(): return json.loads(H.read_text(encoding="utf-8"))
 def save(items_):
  # Write then swap, so a request reading at the same moment never sees a half-written file.
- tmp=H.with_name(f"{H.name}.{secrets.token_hex(4)}.tmp");tmp.write_text(json.dumps(items_,ensure_ascii=False,indent=2),encoding="utf-8");os.replace(tmp,H)
+ tmp=H.with_name(f"{H.name}.{secrets.token_hex(4)}.tmp")
+ with tmp.open("w",encoding="utf-8") as f:json.dump(items_,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno()) # survives the power going off
+ for attempt in range(40):
+  try:os.replace(tmp,H);return
+  except PermissionError: # Windows refuses while another request is reading the file
+   if attempt==39:raise
+   time.sleep(0.05)
 def item(h): return next((x for x in items() if x["id"]==h),None)
 def is_video(x): return bool(x and x.get("kind")=="video" and x.get("drive_file_id"))
 def link_file(h,file_id,ext,size=None,duration=None):
@@ -101,6 +116,25 @@ def link_file(h,file_id,ext,size=None,duration=None):
 def ist(s):
  try:return datetime.fromisoformat(s).astimezone(timezone(timedelta(hours=5,minutes=30))).strftime("%d-%m-%Y %I:%M %p")
  except:return s or "—"
+IST=timezone(timedelta(hours=5,minutes=30))
+def access(e):
+ """'ok' inside the period the owner approved this person for; otherwise 'pending', 'early' or 'ended'."""
+ if e==OWNER:return "ok",None
+ with conn() as c:r=c.execute("SELECT * FROM users WHERE email=?",(e,)).fetchone()
+ if not r or r["status"]!="approved" or not r["valid_until"]:return "pending",r
+ today=datetime.now(IST).date().isoformat()
+ return ("early" if r["valid_from"] and today<r["valid_from"] else "ended" if today>r["valid_until"] else "ok"),r
+def no_access(state,r):
+ return render_template("pending.html",state=state,first=day_text(r["valid_from"]) if r else None,last=day_text(r["valid_until"]) if r else None),403
+def day_text(d):
+ return datetime.strptime(d,"%Y-%m-%d").strftime("%d %b %Y") if d else ""
+def read_period(form):
+ """The approval period from a form as (first day, last day), or an error message. Both days are included, in Indian time."""
+ today=datetime.now(IST).date().isoformat();first=form.get("valid_from") or today;last=form.get("valid_until") or ""
+ try:first,last=[datetime.strptime(d,"%Y-%m-%d").date().isoformat() for d in (first,last)]
+ except ValueError:return None,"Choose the last day this person may watch."
+ if last<first or last<today:return None,"The last day must be today or later, and not before the first day."
+ return (first,last),None
 def begin_signin(e):
  """Record a sign-in and return its id, or None when the viewer has used all of theirs."""
  with conn() as c:
@@ -131,8 +165,8 @@ def approved(f):
    # Remember a shared watch link so that sign-in returns to it.
    if request.endpoint=="watch":session["next"]=request.path
    return redirect(url_for("login"))
-  with conn() as c:r=c.execute("SELECT status FROM users WHERE email=?",(e,)).fetchone()
-  if not r or r["status"]!="approved":return render_template("pending.html"),403
+  allowed,row=access(e)
+  if allowed!="ok":return no_access(allowed,row)
   state=signin_state(e)
   if state!="ok":
    if request.method!="GET" or request.endpoint=="video":abort(401)
@@ -193,10 +227,10 @@ def callback():
  with conn() as c:
   c.execute("INSERT OR IGNORE INTO users(email,name,status,created) VALUES(?,?,?,?)",(e,u.get("name",e),"pending",now()))
   if e==OWNER:c.execute("UPDATE users SET status='approved',name=? WHERE email=?",(u.get("name","Owner"),e))
-  r=c.execute("SELECT status FROM users WHERE email=?",(e,)).fetchone()
  after=session.get("next") or "/"
  session.clear();session["email"]=e;session["name"]=u.get("name",e)
- if r["status"]!="approved":return render_template("pending.html"),403
+ allowed,row=access(e)
+ if allowed!="ok":return no_access(allowed,row)
  signin=begin_signin(e)
  if not signin:session.clear();return render_template("pending.html",limit=True,email=e),403
  session["signin"]=signin
@@ -249,13 +283,112 @@ def point_at(ps,t):
  for p in ps:
   if p["start"]<=t:found=p
  return found
+def point_state(c,e,h,ps,viewing_no,limit):
+ """How often each point was watched, which are used up, and which are done in this viewing.
+ A used-up point is skipped by the player, so it counts as done: otherwise the viewing could never be completed."""
+ rows={v["point_id"]:v for v in c.execute("SELECT * FROM point_views WHERE email=? AND heading_id=?",(e,h))}
+ times={};closed=[];done=[]
+ for p in ps:
+  v=rows.get(p["id"]);times[p["id"]]=v["times"] if v else 0
+  # Replaying most of a point again and again never completes it, so the time played is limited too, with room for rewinding.
+  if v and limit is not None and (v["times"]>=limit or v["played"]>=limit*(p["end"]-p["start"])*1.5):closed.append(p["id"])
+  if v and v["viewing"]==viewing_no or p["id"] in closed:done.append(p["id"])
+ return {"times":times,"closed":closed,"ticked":done,"point_limit":limit}
 def viewing(e,x):
  """Where one person stands with one video: completed viewings, and ticks in the viewing under way."""
  ps=points_of(x);h=x["id"];sh=conn_share(e,h)
  with conn() as c:
   r=c.execute("SELECT * FROM progress WHERE email=? AND heading_id=?",(e,h)).fetchone();done=r["completions"] if r else 0
-  ticked={v["point_id"] for v in c.execute("SELECT point_id FROM point_views WHERE email=? AND heading_id=? AND viewing=?",(e,h,done+1))}
- return {"completions":done,"limit":None if e==OWNER or not sh else sh["max_views"],"ticked":[p["id"] for p in ps if p["id"] in ticked],"total":len(ps),"position":r["position"] if r else 0,"updated":r["updated"] if r else None}
+  points=point_state(c,e,h,ps,done+1,None if e==OWNER or not sh else sh["max_point_views"])
+ return {**points,"completions":done,"limit":None if e==OWNER or not sh else sh["max_views"],"total":len(ps),"position":r["position"] if r else 0,"updated":r["updated"] if r else None}
+def setting(key,value=None):
+ with conn() as c:
+  if value is not None:c.execute("INSERT INTO app_settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value))
+  r=c.execute("SELECT value FROM app_settings WHERE key=?",(key,)).fetchone()
+ return r["value"] if r else None
+# --- Running on your own server: videos play from this disk, and Drive keeps the originals and backups ---
+def local_file(x):
+ return VIDEOS/f"{x['drive_file_id']}{x['ext']}" if VIDEOS and is_video(x) else None
+def has_local(x):
+ """True once the whole video is on this disk. A copy still being made has another name."""
+ f=local_file(x)
+ return bool(f and x.get("size") and f.exists() and f.stat().st_size==x["size"])
+def read_local(f,first,length):
+ with f.open("rb") as src:
+  src.seek(first)
+  while length>0:
+   data=src.read(min(256*1024,length))
+   if not data:return
+   length-=len(data);yield data
+def fetch_copy(x):
+ """Copy one video from Drive to this disk, carrying on from an earlier unfinished copy."""
+ part=local_file(x).with_suffix(".copying");have=0
+ if part.exists():
+  # If the server was switched off during a copy, the last part of the file may not have reached the disk, so fetch it again.
+  have=max(0,min(part.stat().st_size,x["size"])-SYNC_EVERY)
+  with part.open("r+b") as out:out.truncate(have)
+ if shutil.disk_usage(VIDEOS).free<x["size"]-have+1024**3:raise RuntimeError(f"Not enough disk space to copy '{x['title']}'.")
+ if have<x["size"]:
+  with drive_request("GET",f"https://www.googleapis.com/drive/v3/files/{x['drive_file_id']}",params={"alt":"media"},headers={"Range":f"bytes={have}-{x['size']-1}"},stream=True) as up:
+   if up.status_code!=206:raise RuntimeError(f"Drive returned {up.status_code} while copying '{x['title']}'.")
+   with part.open("ab") as out:
+    unsynced=0
+    for data in up.iter_content(chunk_size=1024*1024):
+     out.write(data);unsynced+=len(data)
+     if unsynced>=SYNC_EVERY//2:out.flush();os.fsync(out.fileno());unsynced=0
+    out.flush();os.fsync(out.fileno())
+ if part.stat().st_size!=x["size"]:raise RuntimeError(f"The copy of '{x['title']}' stopped early.")
+ os.replace(part,local_file(x))
+def sync_videos():
+ xs=[x for x in items() if is_video(x)]
+ with conn() as c:uploading={f"{r['id']}.upload" for r in c.execute("SELECT id FROM video_uploads")}
+ # Remove copies of videos that have been replaced, and pieces of abandoned uploads.
+ wanted={local_file(x).name for x in xs}|{local_file(x).with_suffix(".copying").name for x in xs}|uploading
+ for f in VIDEOS.iterdir():
+  # Leave recent files: an upload that has just finished may not be linked yet.
+  if f.is_file() and f.name not in wanted and time.time()-f.stat().st_mtime>3600:
+   try:f.unlink()
+   except PermissionError:pass # Windows keeps a file that someone is watching; it goes next time
+ for x in xs:
+  if x.get("size") and not has_local(x):fetch_copy(x)
+def make_backup(target):
+ """Zip a consistent copy of the database and the titles, leaving out the key to the Drive account."""
+ with tempfile.TemporaryDirectory() as tmp:
+  copy=Path(tmp)/DB.name;src=sqlite3.connect(DB);dst=sqlite3.connect(copy)
+  try:
+   src.backup(dst);dst.execute("DELETE FROM drive_auth");dst.commit();dst.execute("VACUUM")
+  finally:src.close();dst.close()
+  with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:z.write(copy,DB.name);z.write(H,"headings.json")
+def data_stamp(): return tuple(f.stat().st_mtime for f in (DB,H))
+def back_up():
+ """Keep one backup for each day, on this disk and in Drive, each replaced as the day goes on."""
+ day=datetime.now().strftime("%Y-%m-%d");folder=DB.parent/"backups";folder.mkdir(exist_ok=True)
+ f=folder/f"video-app-backup-{day}.zip";fresh=f.with_suffix(".new");make_backup(fresh);os.replace(fresh,f)
+ for old in sorted(folder.glob("video-app-backup-*.zip"))[:-BACKUPS_KEPT]:old.unlink()
+ if not drive_auth_row():raise RuntimeError("Backed up on this server only. Connect Google Drive to keep a copy there too.")
+ data=f.read_bytes()
+ up=drive_request("POST","https://www.googleapis.com/upload/drive/v3/files",params={"uploadType":"resumable","fields":"id"},headers={"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":"application/zip","X-Upload-Content-Length":str(len(data))},json={"name":f.name,"parents":[ensure_drive_folder()],"mimeType":"application/zip"});up.raise_for_status()
+ done=drive_request("PUT",up.headers["Location"],headers={"Content-Type":"application/zip"},data=data);done.raise_for_status()
+ # Only backups this app made are on this list, so nothing else in the folder can be deleted.
+ made=json.loads(setting("backup_files") or "[]");made.append([day,done.json()["id"]])
+ days=sorted({d for d,_ in made})[-BACKUPS_KEPT:];keep=[]
+ for n,(d,file_id) in enumerate(made):
+  if d in days and not any(later==d for later,_ in made[n+1:]):keep.append([d,file_id]);continue
+  gone=drive_request("DELETE",f"https://www.googleapis.com/drive/v3/files/{file_id}")
+  if not gone.ok and gone.status_code!=404:keep.append([d,file_id])
+ setting("backup_files",json.dumps(keep));setting("last_backup",now())
+def housekeeping():
+ """Runs in the background: copies new videos within a minute, and backs up at start-up and then every half hour if anything changed."""
+ waits={"copy":0,"backup":0};backed_up=None
+ while True:
+  for key,wanted,job,pause in (("copy",VIDEOS and drive_auth_row(),sync_videos,0),("backup",BACKUPS and backed_up!=data_stamp(),back_up,1800)):
+   if not wanted or time.time()<waits[key]:continue
+   try:
+    job();problem="";waits[key]=time.time()+pause
+   except Exception as e:app.logger.exception("Background %s failed",key);problem=str(e)[:300];waits[key]=time.time()+900
+   if problem!=(setting(f"{key}_problem") or ""):setting(f"{key}_problem",problem)
+   if key=="backup" and not problem:backed_up=data_stamp()
+  time.sleep(30)
 def add_span(spans,a,b):
  """Add the played stretch a-b to a sorted list of separate stretches."""
  out=[]
@@ -290,25 +423,31 @@ def watch_progress(h):
    app.logger.warning("Ignored impossible progress for video %s",h);played=[];seconds=0
   c.execute("INSERT OR IGNORE INTO progress(email,heading_id) VALUES(?,?)",(e,h))
   r=c.execute("SELECT * FROM progress WHERE email=? AND heading_id=?",(e,h)).fetchone()
-  done=r["completions"];limit=viewing_limit(c,e,h);finished=False;cover=json.loads(r["cover"])
+  done=r["completions"];limit,point_limit=viewing_limits(c,e,h);finished=False;cover=json.loads(r["cover"])
   if limit is None or done<limit:
    for a,b in played:cover=add_span(cover,a,b)
+   used=set(point_state(c,e,h,ps,done+1,point_limit)["closed"])
    for p in ps:
-    length=p["end"]-p["start"]
-    if not any(a<p["end"] and b>p["start"] for a,b in played) or covered(cover,p["start"],p["end"])<length-min(2,length*0.1):continue
+    length=p["end"]-p["start"];here=covered(played,p["start"],p["end"])
+    if not here or p["id"] in used:continue
+    c.execute("INSERT INTO point_views(email,heading_id,point_id,times,viewing,played) VALUES(?,?,?,0,0,?) ON CONFLICT(email,heading_id,point_id) DO UPDATE SET played=played+excluded.played",(e,h,p["id"],here))
+    if covered(cover,p["start"],p["end"])<length-min(2,length*0.1):continue
     # Forget what was played of this point, so that playing it all again counts as another time.
     cover=cut_span(cover,p["start"],p["end"])
-    c.execute("""INSERT INTO point_views VALUES(?,?,?,1,?,?) ON CONFLICT(email,heading_id,point_id)
-    DO UPDATE SET times=times+1,viewing=excluded.viewing,last=excluded.last""",(e,h,p["id"],done+1,now()))
-   ticked={v["point_id"] for v in c.execute("SELECT point_id FROM point_views WHERE email=? AND heading_id=? AND viewing=?",(e,h,done+1))}
-   if ps and all(p["id"] in ticked for p in ps):finished=True;done+=1;ticked=set();cover=[]
-  else:ticked=set()
+    c.execute("UPDATE point_views SET times=times+1,viewing=?,last=? WHERE email=? AND heading_id=? AND point_id=?",(done+1,now(),e,h,p["id"]))
+   state=point_state(c,e,h,ps,done+1,point_limit)
+   if played and ps and len(state["ticked"])==len(ps):
+    finished=True;done+=1;cover=[]
+    # With every point used up there is nothing left to watch.
+    if len(state["closed"])==len(ps) and limit is not None:done=limit
+  state=point_state(c,e,h,ps,done+1,point_limit)
   c.execute("UPDATE progress SET position=?,updated=?,completions=?,cover=?,finished_at=CASE WHEN ? THEN ? ELSE finished_at END WHERE email=? AND heading_id=?",(position,now(),done,json.dumps(cover),finished,now(),e,h))
   c.execute("UPDATE listens SET duration=duration+?,position=?,completed=MAX(completed,?),last_update=? WHERE id=?",(seconds,position,int(finished),now(),sid))
- return jsonify(ok=True,completions=done,limit=limit,finished=finished,ticked=[p["id"] for p in ps if p["id"] in ticked])
-def viewing_limit(c,e,h):
- if e==OWNER:return None
- s=c.execute("SELECT max_views FROM shares WHERE email=? AND heading_id=?",(e,h)).fetchone();return s["max_views"] if s else None
+ return jsonify(ok=True,completions=done,limit=limit,finished=finished,**state)
+def viewing_limits(c,e,h):
+ """How many times this person may watch the whole video, and each point. None means no limit."""
+ if e==OWNER:return None,None
+ s=c.execute("SELECT max_views,max_point_views FROM shares WHERE email=? AND heading_id=?",(e,h)).fetchone();return (s["max_views"],s["max_point_views"]) if s else (None,None)
 @app.route("/watch/<int:h>")
 @approved
 def watch(h):
@@ -317,7 +456,7 @@ def watch(h):
  if not is_video(x) or not (e==OWNER or share_live(h,e)):return render_template("watch.html",video=None,reason="unavailable",email=e),403
  if not can(h,e):return render_template("watch.html",video=None,reason="limit",email=e,times=completions(e,h)),403
  sh=conn_share(e,h)
- return render_template("watch.html",video=x,email=e,owner=e==OWNER,points=points_of(x),state=viewing(e,x),download=e==OWNER or bool(sh["download_allowed"]),expires=ist(sh["expires"]) if sh and sh["expires"] else None)
+ return render_template("watch.html",video=x,email=e,owner=e==OWNER,points=points_of(x),state=viewing(e,x),download=e==OWNER or bool(sh["download_allowed"]),last_day=day_text(access(e)[1]["valid_until"]) if e!=OWNER else None)
 def parse_range(value,size):
  """Return (first,last) for a single byte range, or None if it cannot be served."""
  m=re.fullmatch(r"bytes=(\d*)-(\d*)",(value or "").replace(" ",""))
@@ -343,11 +482,13 @@ def video(h,sid):
  if request.headers.get("Sec-Fetch-Dest","video")!="video":abort(403)
  span=parse_range(request.headers.get("Range"),x["size"])
  if not span:return Response(status=416,headers={"Content-Range":f"bytes */{x['size']}"})
+ headers={"Content-Type":VIDEO_TYPES[x["ext"]],"Content-Length":str(span[1]-span[0]+1),"Content-Range":f"bytes {span[0]}-{span[1]}/{x['size']}","Accept-Ranges":"bytes","Content-Disposition":"inline","Referrer-Policy":"no-referrer"}
+ if has_local(x):return Response(read_local(local_file(x),span[0],span[1]-span[0]+1),status=206,headers=headers,direct_passthrough=True)
  try:up=drive_request("GET",f"https://www.googleapis.com/drive/v3/files/{x['drive_file_id']}",params={"alt":"media"},headers={"Range":f"bytes={span[0]}-{span[1]}"},stream=True)
  except Exception:app.logger.exception("Drive video request failed");abort(502)
  if up.status_code!=206:
   app.logger.error("Drive returned %s for video %s",up.status_code,h);up.close();abort(502)
- resp=Response(up.iter_content(chunk_size=64*1024),status=206,headers={"Content-Type":VIDEO_TYPES[x["ext"]],"Content-Length":str(span[1]-span[0]+1),"Content-Range":f"bytes {span[0]}-{span[1]}/{x['size']}","Accept-Ranges":"bytes","Content-Disposition":"inline","Referrer-Policy":"no-referrer"},direct_passthrough=True)
+ resp=Response(up.iter_content(chunk_size=64*1024),status=206,headers=headers,direct_passthrough=True)
  resp.call_on_close(up.close);return resp
 @app.route("/download/<int:h>")
 @approved
@@ -360,13 +501,16 @@ def download_audio(h):
  x=next((x for x in items() if x["id"]==h),None)
  if not x or not x.get("drive_file_id"): abort(404)
  try:
-  upstream=drive_request("GET",f"https://www.googleapis.com/drive/v3/files/{x['drive_file_id']}",params={"alt":"media"},stream=True)
-  if upstream.status_code!=200: abort(404)
+  if has_local(x):body=read_local(local_file(x),0,x["size"])
+  else:
+   upstream=drive_request("GET",f"https://www.googleapis.com/drive/v3/files/{x['drive_file_id']}",params={"alt":"media"},stream=True)
+   if upstream.status_code!=200: abort(404)
+   body=upstream.iter_content(chunk_size=64*1024)
   ext=x.get("ext",".mp3");filename=(x.get("title") or f"recording-{h}").replace("/","-")+ext
   # Headers cannot carry Tamil text or dashes directly, so the real title goes in filename*.
   headers={"Content-Type":"application/octet-stream","Content-Disposition":f"attachment; filename=recording-{h}{ext}; filename*=UTF-8''{quote(filename,safe='')}","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}
   if x.get("size"):headers["Content-Length"]=str(x["size"])
-  return Response(upstream.iter_content(chunk_size=64*1024),status=200,headers=headers,direct_passthrough=True)
+  return Response(body,status=200,headers=headers,direct_passthrough=True)
  except Exception: abort(404)
 
 @app.route("/listen/start",methods=["POST"])
@@ -417,7 +561,7 @@ def drive_disconnect():
 @owner
 def admin():
  with conn() as c:
-  users=c.execute("SELECT u.*,(SELECT COUNT(*) FROM signins s WHERE s.email=u.email) used FROM users u ORDER BY status,created DESC").fetchall()
+  people=c.execute("SELECT u.*,(SELECT COUNT(*) FROM signins s WHERE s.email=u.email) used FROM users u ORDER BY status,created DESC").fetchall()
   shares=c.execute("SELECT * FROM shares ORDER BY created DESC").fetchall()
   timed={r["heading_id"]:r["n"] for r in c.execute("SELECT heading_id,COUNT(*) n FROM points WHERE start IS NOT NULL GROUP BY heading_id")}
   stats=c.execute("SELECT COUNT(*) sessions,COUNT(DISTINCT email) people,COALESCE(SUM(duration),0) seconds,COALESCE(AVG(duration),0) avg,COALESCE(SUM(completed),0) completed FROM listens").fetchone()
@@ -434,7 +578,7 @@ def admin():
  daily_items=list(daily.items())[::-1][-30:]
  labels=[x[0] for x in daily_items]; daily_sessions=[x[1]["sessions"] for x in daily_items]; daily_minutes=[round(x[1]["minutes"],1) for x in daily_items]
  dr=drive_auth_row()
- return render_template("admin.html",users=users,shares=shares,stats=stats,aud=aud,usr=usr,hist=hist,heads=items(),videos=[x for x in items() if is_video(x)],max_video_gb=round(MAX_VIDEO_BYTES/1073741824,1),timed=timed,titles={x["id"]:x["title"] for x in items()},ist=ist,owner_email=OWNER,drive_connected=bool(dr),drive_email=(dr["connected_email"] if dr else None),chart_labels=labels,chart_sessions=daily_sessions,chart_minutes=daily_minutes,top_audio_labels=[next((z["title"] for z in items() if z["id"]==r["heading_id"]),"Heading "+str(r["heading_id"])) for r in list(aud)[:10]],top_audio_minutes=[round(float(r["seconds"] or 0)/60,1) for r in list(aud)[:10]])
+ return render_template("admin.html",users=[dict(u,access=access(u["email"])[0],first=day_text(u["valid_from"]),last=day_text(u["valid_until"])) for u in people],today=datetime.now(IST).date().isoformat(),shares=shares,stats=stats,aud=aud,usr=usr,hist=hist,heads=items(),videos=[x for x in items() if is_video(x)],max_video_gb=round(MAX_VIDEO_BYTES/1073741824,1),timed=timed,local={x["id"] for x in items() if has_local(x)} if VIDEOS else None,backups=BACKUPS,last_backup=setting("last_backup"),copy_problem=setting("copy_problem"),backup_problem=setting("backup_problem"),titles={x["id"]:x["title"] for x in items()},ist=ist,owner_email=OWNER,drive_connected=bool(dr),drive_email=(dr["connected_email"] if dr else None),chart_labels=labels,chart_sessions=daily_sessions,chart_minutes=daily_minutes,top_audio_labels=[next((z["title"] for z in items() if z["id"]==r["heading_id"]),"Heading "+str(r["heading_id"])) for r in list(aud)[:10]],top_audio_minutes=[round(float(r["seconds"] or 0)/60,1) for r in list(aud)[:10]])
 
 @app.route("/admin/reports/<kind>.csv")
 @owner
@@ -466,8 +610,13 @@ def user_action():
  if a=="signins":
   with conn() as c:c.execute("UPDATE users SET max_signins=? WHERE email=?",(request.form.get("max_signins",type=int),e))
   flash(f"Sign-in limit saved for {e}.");return redirect("/admin")
+ period=(None,None)
+ if a=="approve":
+  period,problem=read_period(request.form)
+  if problem:flash(problem);return redirect("/admin")
+  flash(f"{e} is approved from {day_text(period[0])} to {day_text(period[1])}.")
  with conn() as c:
-  c.execute("UPDATE users SET status=? WHERE email=?",( "approved" if a=="approve" else "rejected",e))
+  c.execute("UPDATE users SET status=?,valid_from=?,valid_until=? WHERE email=?",("approved" if a=="approve" else "rejected",*period,e))
   if a!="approve":c.execute("UPDATE shares SET active=0 WHERE email=?",(e,))
  return redirect("/admin")
 @app.route("/admin/share",methods=["POST"])
@@ -485,16 +634,19 @@ def share():
  hs=sorted(set(h for h in hs if h in valid))
  if not hs:
   flash("Select at least one valid recording."); return redirect("/admin")
- exp=request.form.get("expires") or None;mx=request.form.get("max_sessions") or None;views=request.form.get("max_views",type=int) or None
- if exp:
-  exp=datetime.fromisoformat(exp).replace(tzinfo=timezone(timedelta(hours=5,minutes=30))).astimezone(timezone.utc).isoformat()
+ mx=request.form.get("max_sessions") or None;views=request.form.get("max_views",type=int) or None;point_views=request.form.get("max_point_views",type=int) or None
+ period=None
+ if request.form.get("valid_until") or access(e)[0] in ("pending","ended"):
+  period,problem=read_period(request.form)
+  if problem:flash(problem);return redirect("/admin")
  with conn() as c:
-  # Typing an address is the owner's approval, so the person can open the link the first time they sign in.
-  if new:c.execute("INSERT INTO users(email,name,status,created) VALUES(?,?,'approved',?) ON CONFLICT(email) DO UPDATE SET status='approved'",(new,new,now()))
+  # Sharing with someone for a period is the owner's approval, so the link works the first time they sign in.
+  if period:c.execute("""INSERT INTO users(email,name,status,created,valid_from,valid_until) VALUES(?,?,'approved',?,?,?)
+  ON CONFLICT(email) DO UPDATE SET status='approved',valid_from=excluded.valid_from,valid_until=excluded.valid_until""",(e,e,now(),*period))
   if request.form.get("max_signins",type=int):c.execute("UPDATE users SET max_signins=? WHERE email=?",(request.form.get("max_signins",type=int),e))
   for h in hs:
-   c.execute("""INSERT INTO shares(email,heading_id,expires,max_sessions,max_views,download_allowed,active,created) VALUES(?,?,?,?,?,?,1,?)
-   ON CONFLICT(email,heading_id) DO UPDATE SET expires=excluded.expires,max_sessions=excluded.max_sessions,max_views=excluded.max_views,download_allowed=excluded.download_allowed,active=1,created=excluded.created""",(e,h,exp,int(mx) if mx else None,views,1 if request.form.get("download_allowed")=="no" else 0,now()))
+   c.execute("""INSERT INTO shares(email,heading_id,expires,max_sessions,max_views,max_point_views,download_allowed,active,created) VALUES(?,?,?,?,?,?,?,1,?)
+   ON CONFLICT(email,heading_id) DO UPDATE SET expires=excluded.expires,max_sessions=excluded.max_sessions,max_views=excluded.max_views,max_point_views=excluded.max_point_views,download_allowed=excluded.download_allowed,active=1,created=excluded.created""",(e,h,None,int(mx) if mx else None,views,point_views,1 if request.form.get("download_allowed")=="no" else 0,now()))
  flash(f"Permission saved for {e}: {len(hs)} item(s). Copy the link under Videos to send it.")
  return redirect("/admin")
 @app.route("/admin/revoke/<int:sid>",methods=["POST"])
@@ -665,7 +817,10 @@ def upload_reply(u,up):
  if up.status_code==308:
   m=re.fullmatch(r"bytes=0-(\d+)",up.headers.get("Range",""));return jsonify(ok=True,done=False,offset=int(m[1])+1 if m else 0)
  if up.status_code in (200,201):
-  link_file(u["heading_id"],up.json()["id"],u["ext"],u["size"],u["duration"])
+  file_id=up.json()["id"];piece=VIDEOS/f"{u['id']}.upload" if VIDEOS else None
+  # The upload was also written to this disk, so it does not need to be fetched back from Drive.
+  if piece and piece.exists() and piece.stat().st_size==u["size"]:os.replace(piece,VIDEOS/f"{file_id}{u['ext']}")
+  link_file(u["heading_id"],file_id,u["ext"],u["size"],u["duration"])
   with conn() as c:c.execute("DELETE FROM video_uploads WHERE id=?",(u["id"],))
   return jsonify(ok=True,done=True,offset=u["size"],watch=url_for("watch",h=u["heading_id"]))
  app.logger.error("Drive upload returned %s: %s",up.status_code,up.text[:300])
@@ -678,6 +833,14 @@ def video_upload_start():
  if ext not in VIDEO_TYPES:return jsonify(ok=False,error="Use an MP4, M4V, MOV or WebM video."),400
  if not 0<size<=MAX_VIDEO_BYTES:return jsonify(ok=False,error=f"Videos can be up to {MAX_VIDEO_BYTES//1048576} MB."),400
  if not drive_auth_row():return jsonify(ok=False,error="Connect Google Drive before uploading."),409
+ duration=clean_seconds(d.get("duration"))
+ # Choosing the same file again carries on an upload that was cut off, for example by the server being switched off.
+ with conn() as c:earlier=c.execute("SELECT * FROM video_uploads WHERE heading_id=? AND size=? AND ext=? AND duration IS ? ORDER BY created DESC",(h,size,ext,duration)).fetchone()
+ if earlier:
+  try:
+   if drive_request("PUT",earlier["url"],headers={"Content-Range":f"bytes */{size}","Content-Length":"0"}).status_code in (200,201,308):return jsonify(ok=True,id=earlier["id"],chunk=UPLOAD_CHUNK,resume=True)
+  except requests.RequestException:app.logger.exception("Could not check an earlier upload")
+  with conn() as c:c.execute("DELETE FROM video_uploads WHERE id=?",(earlier["id"],))
  try:
   up=drive_request("POST","https://www.googleapis.com/upload/drive/v3/files",params={"uploadType":"resumable","fields":"id"},headers={"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":VIDEO_TYPES[ext],"X-Upload-Content-Length":str(size)},json={"name":f"heading_{h:03d}{ext}","parents":[ensure_drive_folder()],"mimeType":VIDEO_TYPES[ext]})
   up.raise_for_status();url=up.headers["Location"]
@@ -686,7 +849,7 @@ def video_upload_start():
  uid=secrets.token_urlsafe(16);week_ago=(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()
  with conn() as c:
   c.execute("DELETE FROM video_uploads WHERE created<?",(week_ago,)) # Drive drops unfinished uploads after a week
-  c.execute("INSERT INTO video_uploads(id,heading_id,url,size,ext,created,duration) VALUES(?,?,?,?,?,?,?)",(uid,h,url,size,ext,now(),clean_seconds(d.get("duration"))))
+  c.execute("INSERT INTO video_uploads(id,heading_id,url,size,ext,created,duration) VALUES(?,?,?,?,?,?,?)",(uid,h,url,size,ext,now(),duration))
  return jsonify(ok=True,id=uid,chunk=UPLOAD_CHUNK)
 @app.route("/admin/video/<uid>/chunk",methods=["POST"])
 @owner
@@ -696,6 +859,13 @@ def video_upload_chunk(uid):
  offset=request.args.get("offset",-1,type=int);length=request.content_length or 0
  if offset<0 or not 0<length<=UPLOAD_CHUNK or offset+length>u["size"]:abort(400)
  data=request.get_data()
+ if VIDEOS:
+  piece=VIDEOS/f"{uid}.upload"
+  try:
+   with piece.open("r+b" if piece.exists() else "wb") as f:f.seek(offset);f.write(data);f.flush();os.fsync(f.fileno())
+  except OSError:
+   # Drive still gets the file, and the background copy tries again later.
+   app.logger.exception("Could not write the upload to this disk");piece.unlink(missing_ok=True)
  try:return upload_reply(u,drive_request("PUT",u["url"],headers={"Content-Range":f"bytes {offset}-{offset+len(data)-1}/{u['size']}"},data=data))
  except requests.RequestException:app.logger.exception("Drive upload chunk failed");return jsonify(ok=False,error="Lost contact with Google Drive."),502
 @app.route("/admin/video/<uid>/status")
@@ -717,3 +887,4 @@ def detach(h):
 @app.route("/health")
 def health():return "ok"
 init()
+if VIDEOS or BACKUPS: threading.Thread(target=housekeeping,daemon=True).start()

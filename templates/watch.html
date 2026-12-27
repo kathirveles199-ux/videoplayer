@@ -21,7 +21,7 @@
 </div>
 </div>
 <p id="playerMessage" class="warn" role="alert" hidden></p>
-<p class="muted">Signed in as {{email}}.{% if expires %} Available until {{expires}} (IST).{% endif %} The video pauses if you leave this screen, and you are signed out after 2 minutes without activity. A point is ticked once you have watched all of it.</p>
+<p class="muted">Signed in as {{email}}.{% if last_day %} Your access runs to the end of {{last_day}}.{% endif %} The video pauses if you leave this screen, and you are signed out after 2 minutes without activity. A point is ticked once you have watched all of it.{% if state.point_limit %} You can watch each point {{state.point_limit}} time{{'' if state.point_limit == 1 else 's'}}.{% endif %}</p>
 {% if download %}<p><a class="btn" href="/download/{{video.id}}">Download video</a></p>{% endif %}
 </div>
 <nav class="topics" aria-label="Points in this video"><h2>Points</h2><ol id="topics"></ol></nav>
