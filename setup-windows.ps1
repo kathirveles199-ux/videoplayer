@@ -3,8 +3,8 @@ Sets up the video player on a Windows server, or updates it after its files were
 Run it from an administrator PowerShell window:
     powershell -ExecutionPolicy Bypass -File C:\VideoPlayer\setup-windows.ps1
 
-It downloads Python and Caddy into the "runtime" folder, asks for the settings, opens ports 80 and
-443 in Windows Firewall, stops the computer sleeping, and starts the app at every start-up.
+It downloads Python and Caddy into the "runtime" folder, asks for the settings, opens port 80 and
+the HTTPS port in Windows Firewall, stops the computer sleeping, and starts the app at every start-up.
 #>
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Windows PowerShell downloads very slowly while drawing progress
@@ -73,7 +73,16 @@ if (Test-Path $settingsFile) {
 Write-Host 'Press Enter to keep a value shown in [brackets].'
 Read-Setting $settings 'DOMAIN' 'Web address for the app, such as videos.example.com' ''
 $settings['DOMAIN'] = $settings['DOMAIN'] -replace '^https?://', '' -replace '/.*$', ''
+if ($settings['DOMAIN'] -match '^(.+):(\d+)$') { $settings['DOMAIN'] = $Matches[1]; $settings['HTTPS_PORT'] = $Matches[2] }
 if ($settings['DOMAIN'] -notmatch '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$') { Stop-WithMessage "'$($settings['DOMAIN'])' is not a web address." }
+Read-Setting $settings 'HTTPS_PORT' 'HTTPS port (443, or another such as 8443 if the router already sends 443 to another device)' '443'
+$port = 0
+if (-not [int]::TryParse($settings['HTTPS_PORT'], [ref]$port) -or $port -lt 1 -or $port -gt 65535 -or $port -in 80, 8000, 2019) {
+    Stop-WithMessage "'$($settings['HTTPS_PORT'])' cannot be the HTTPS port. Use 443 or 8443."
+}
+$settings['HTTPS_PORT'] = "$port"
+$site = $settings['DOMAIN']
+if ($port -ne 443) { $site = "${site}:$port" }
 Read-Setting $settings 'OWNER_EMAIL' 'Google address of the admin' ''
 Read-Setting $settings 'GOOGLE_CLIENT_ID' 'Google client ID' ''
 Read-Setting $settings 'GOOGLE_CLIENT_SECRET' 'Google client secret' ''
@@ -96,7 +105,7 @@ foreach ($task in $taskNames) {
     if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task }
 }
 Start-Sleep -Seconds 2
-$busy = Get-NetTCPConnection -State Listen -LocalPort 80, 443 -ErrorAction SilentlyContinue | Select-Object -First 1
+$busy = Get-NetTCPConnection -State Listen -LocalPort 80, $port -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
     $user = (Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue).ProcessName
     Stop-WithMessage "Port $($busy.LocalPort) is already used by '$user'. If this server runs another website (IIS shows as 'System'), stop it first or use another computer."
@@ -126,6 +135,25 @@ $lines = $settings.Keys | Sort-Object | ForEach-Object { "$_=$($settings[$_])" }
 [IO.File]::WriteAllLines($settingsFile, [string[]]$lines, $utf8)
 $caddyFile = Join-Path $data 'Caddyfile'
 $forward = $data -replace '\\', '/'
+$tls = ''
+$redirect = ''
+if ($port -ne 443) {
+    # Port 443 of this address reaches another device, so the certificate can only be checked over port 80.
+    $tls = @"
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+
+"@
+    $redirect = @"
+
+http://$($settings['DOMAIN']) {
+	redir https://$site{uri}
+}
+"@
+}
 $caddyText = @"
 {
 	storage file_system "$forward/certificates"
@@ -133,9 +161,9 @@ $caddyText = @"
 		output file "$forward/web.log"
 	}
 }
-$($settings['DOMAIN']) {
-	reverse_proxy 127.0.0.1:8000
-}
+$site {
+$tls	reverse_proxy 127.0.0.1:8000
+}$redirect
 "@
 [IO.File]::WriteAllText($caddyFile, $caddyText, $utf8)
 
@@ -146,11 +174,10 @@ Invoke-Checked 'icacls' @($settingsFile, '/inheritance:r', '/grant:r', '*S-1-5-1
 Invoke-Checked 'icacls' @($data, '/inheritance:r', '/grant:r', '*S-1-5-19:(OI)(CI)M', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q')
 
 # --- Windows ---
-foreach ($rule in @(@('TCP', 80), @('TCP', 443), @('UDP', 443))) {
+Get-NetFirewallRule -DisplayName 'VideoPlayer *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+foreach ($rule in @(@('TCP', 80), @('TCP', $port), @('UDP', $port))) {
     $ruleName = "VideoPlayer $($rule[0]) $($rule[1])"
-    if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol $rule[0] -LocalPort $rule[1] | Out-Null
-    }
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol $rule[0] -LocalPort $rule[1] | Out-Null
 }
 # With Fast Startup, 'Shut down' only hibernates Windows, and start-up tasks may not run the next morning.
 Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -Value 0 -Type DWord
@@ -178,10 +205,10 @@ foreach ($attempt in 1..30) {
     } catch { }
 }
 if (-not $ready) { Stop-WithMessage "The app did not start. The reason is in $data\app.log" }
-if (-not (Get-NetTCPConnection -State Listen -LocalPort 443 -ErrorAction SilentlyContinue)) { Stop-WithMessage "The web server did not start. The reason may be in $data\web.log" }
+if (-not (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) { Stop-WithMessage "The web server did not start. The reason may be in $data\web.log" }
 
 Write-Host ''
 Write-Host 'The app is running on this server and will start with Windows.' -ForegroundColor Green
-Write-Host "Its address is https://$($settings['DOMAIN'])"
-Write-Host 'It opens from the internet once the domain points here and the router forwards ports 80 and 443. See README.md.'
-Write-Host "In Google Cloud, the authorised redirect URI must be https://$($settings['DOMAIN'])/auth/callback"
+Write-Host "Its address is https://$site"
+Write-Host "It opens from the internet once the domain points here and the router forwards ports 80 and $port to this server. See README.md."
+Write-Host "In Google Cloud, the authorised redirect URI must be https://$site/auth/callback"

@@ -32,6 +32,8 @@ Use a subdomain such as `videos.example.com`, so that the website and email on t
 2. Where the domain is managed, add an **A record** for the subdomain with that address. If the address changes from time to time, use the router's dynamic DNS name in a **CNAME record** instead.
 3. Give the server a fixed address inside the office network, and in the router forward **TCP 80, TCP 443 and UDP 443** to it.
 
+If the router already forwards 443 to another device, such as a camera recorder, leave that rule alone and use another port for the app. Forward **TCP 80, TCP 8443 and UDP 8443** to the server, each to the same port number, and answer `8443` when the script asks for the HTTPS port. The app's address is then `https://<your address>:8443`. Always share it with `:8443`, because without it a browser may open the other device. Port 80 must still be free, as the certificate is checked through it. Some office and public networks block 8443; viewers there can use mobile data.
+
 If the DNS is on Cloudflare, set this record to "DNS only". [Cloudflare's terms](https://www.cloudflare.com/service-specific-terms-application-services/) do not allow serving video through its proxy or a public Cloudflare Tunnel without a paid video product.
 
 ### 2. Set up Google
@@ -40,7 +42,7 @@ In [Google Cloud](https://console.cloud.google.com/), in a project of the admin'
 
 1. Enable the **Google Drive API**.
 2. Set up the consent screen for **External** users and press **Publish app**. If it stays in "Testing", Google [ends the Drive connection after 7 days](https://support.google.com/cloud/answer/15549945) and only listed test users can sign in.
-3. Create an **OAuth client** of the type "Web application", with `https://<your address>/auth/callback` as an authorised redirect URI. Keep the client ID and secret for the next step.
+3. Create an **OAuth client** of the type "Web application", with `https://<your address>/auth/callback` as an authorised redirect URI. With another port, include it: `https://<your address>:8443/auth/callback`. Keep the client ID and secret for the next step.
 
 ### 3. Install the app
 
@@ -51,9 +53,9 @@ In [Google Cloud](https://console.cloud.google.com/), in a project of the admin'
    powershell -ExecutionPolicy Bypass -File C:\VideoPlayer\setup-windows.ps1
    ```
 
-3. Answer its questions: web address, the admin's Google address, the Google client ID and secret, and the folder for videos and progress.
+3. Answer its questions: web address, HTTPS port, the admin's Google address, the Google client ID and secret, and the folder for videos and progress.
 
-The script downloads Python and [Caddy](https://caddyserver.com/) into the app's folder and checks them, opens ports 80 and 443 in Windows Firewall, turns off sleep and Fast Startup, and registers two tasks that start with Windows. Caddy gets and renews the HTTPS certificate by itself.
+The script downloads Python and [Caddy](https://caddyserver.com/) into the app's folder and checks them, opens port 80 and the HTTPS port in Windows Firewall, turns off sleep and Fast Startup, and registers two tasks that start with Windows. Caddy gets and renews the HTTPS certificate by itself.
 
 ### 4. Connect Drive
 
@@ -84,7 +86,7 @@ Replace the files in `C:\VideoPlayer` with the new version and run `setup-window
 
 - `app.log` and `web.log` in the data folder say what went wrong.
 - If the address works in the office but not outside, check the port forwarding and the address in step 1. If it works outside but not in the office, the router does not loop back to itself; test with mobile data.
-- If the certificate cannot be issued, port 80 or 443 is not reaching the server.
+- If the certificate cannot be issued, port 80 is not reaching the server. Some internet providers block it; ask them to open it.
 
 ## Internet speed
 
@@ -100,6 +102,7 @@ Each person watching uses upload speed equal to the video's bitrate. A 6-hour vi
 | `APP_SECRET_KEY` | Yes | Long random text that protects sign-ins; the script makes it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Yes | Google OAuth credentials |
 | `DOMAIN`, `DATA_DIR` | Yes | Web address, and the folder for videos and progress |
+| `HTTPS_PORT` | No | 443 by default; another port, such as 8443, if the router sends 443 to another device |
 | `MAX_VIDEO_MB` | No | Largest upload, 10240 by default |
 
 On Linux the app also runs with `gunicorn app:app`; set `DATABASE_PATH`, `HEADINGS_PATH`, `VIDEO_DIR` and `DAILY_BACKUP=1` yourself.
