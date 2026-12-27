@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"><title>Viewer progress · {{video.title}}</title></head><body>
+<header><b>AMMAN AUDIO LIBRARY · OWNER</b><nav><a href="/admin">Owner dashboard</a><a href="/admin/points/{{video.id}}">Edit points</a></nav></header><main>
+<h1>Viewer progress: {{video.title}}</h1>
+<p><a class="btn" href="/admin/progress/{{video.id}}.csv">Download as a spreadsheet (CSV)</a></p>
+<div class="panel scroll"><table><tr><th>Person</th><th>Completed</th><th>This time</th><th>Stopped at point</th><th>Position</th><th>Stopped on (IST)</th><th></th></tr>
+{% for r in rows %}<tr><td>{{r.email}}</td><td>{{r.completions}}{% if r.limit %} of {{r.limit}}{% endif %}</td><td>{{r.ticked|length}} of {{r.total}} points</td>
+{% if r.updated %}<td class="wrap">{{stopped(r.position)}}</td><td>{{clock(r.position)}}</td><td>{{ist(r.updated)}}</td>{% else %}<td colspan="3">Not started</td>{% endif %}
+<td><a href="/admin/progress/{{video.id}}?email={{r.email|urlencode}}">Details</a></td></tr>
+{% else %}<tr><td colspan="7">This video has not been shared with anyone yet.</td></tr>{% endfor %}</table></div>
+{% if person %}
+<h2>{{person}}</h2>
+<h3>Each visit</h3>
+<div class="panel scroll"><table><tr><th>Started (IST)</th><th>Stopped (IST)</th><th>Stopped at point</th><th>Position</th><th>Played (min)</th></tr>
+{% for v in visits %}<tr><td>{{ist(v.started)}}</td><td>{{ist(v.last_update)}}</td><td class="wrap">{{stopped(v.position)}}</td><td>{{clock(v.position)}}</td><td>{{(v.duration/60)|round(1)}}</td></tr>{% else %}<tr><td colspan="5">No visits yet.</td></tr>{% endfor %}</table></div>
+<h3>Times each point was watched</h3>
+<div class="panel scroll"><table><tr><th>No.</th><th>Point</th><th>Times watched</th><th>Last watched (IST)</th></tr>
+{% for p in points %}{% set v=views.get(p.id) %}<tr><td>{{p.number}}</td><td class="wrap">{{p.title}}</td><td>{{v.times if v else 0}}</td><td>{{ist(v.last) if v else '—'}}</td></tr>{% endfor %}</table></div>
+{% endif %}
+</main></body></html>

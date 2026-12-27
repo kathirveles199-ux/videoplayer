@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"><title>{{video.title if video else 'Video unavailable'}} · AMMAN AUDIO LIBRARY</title></head><body>
+<header><b>AMMAN AUDIO LIBRARY</b><nav><a href="/">My library</a><form method="post" action="/logout"><button>Sign out</button></form></nav></header><main class="watch">
+{% if video %}
+<h1>{{video.title}}</h1>
+<section class="completion" aria-label="Your progress">
+<div><strong id="completionText"></strong><span id="completionMarks" aria-hidden="true"></span></div>
+<div class="viewing"><span id="viewingText"></span><progress id="viewingBar" max="1" value="0" aria-label="Points watched this time"></progress></div>
+</section>
+<div class="course">
+<div>
+<div class="player" id="frame">
+<video id="player" data-heading="{{video.id}}" playsinline preload="none" disablepictureinpicture disableremoteplayback></video>
+<div id="watermark" aria-hidden="true">{{email}}</div>
+<button type="button" id="playButton" aria-label="Play video">▶</button>
+<div id="controls" hidden>
+<button type="button" id="toggle">Pause</button>
+<input type="range" id="seek" min="0" max="0" step="0.1" value="0" aria-label="Position in video">
+<span id="time">0:00 / 0:00</span>
+<button type="button" id="mute">Mute</button>
+<button type="button" id="full">Full screen</button>
+</div>
+</div>
+<p id="playerMessage" class="warn" role="alert" hidden></p>
+<p class="muted">Signed in as {{email}}.{% if expires %} Available until {{expires}} (IST).{% endif %} The video pauses if you leave this screen, and you are signed out after 2 minutes without activity. A point is ticked once you have watched all of it.</p>
+{% if download %}<p><a class="btn" href="/download/{{video.id}}">Download video</a></p>{% endif %}
+</div>
+<nav class="topics" aria-label="Points in this video"><h2>Points</h2><ol id="topics"></ol></nav>
+</div>
+<script id="courseData" type="application/json">{{ {'points':points,'state':state}|tojson }}</script>
+<script src="/static/watch.js"></script>
+{% if not owner %}<script src="/static/idle.js"></script>{% endif %}
+{% else %}
+<section class="panel narrow"><h1>{{'Video completed' if reason == 'limit' else 'Video unavailable'}}</h1>
+{% if reason == 'limit' %}<p>You have watched this video in full {{times}} time{{'' if times == 1 else 's'}}, which is all you were given. Ask the owner if you need to see it again.</p>
+{% else %}<p>This video has not been shared with {{email}}, or your access has ended. Ask the owner to share it with this address, or sign out and use another account.</p>{% endif %}
+</section>
+{% endif %}
+</main></body></html>
